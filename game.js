@@ -1,175 +1,372 @@
-(() => {
-  const $ = (s) => document.querySelector(s);
-  const home = $('#home-screen'), fight = $('#fight-screen'), canvas = $('#game'), ctx = canvas.getContext('2d');
-  const modeButtons = [...document.querySelectorAll('.mode-card')];
-  const roundFlash = $('#round-flash'), hitMessage = $('#hit-message');
-  let mode = 'boxing', active = false, ended = false, lastFrame = 0, elapsed = 0, timeLeft = 90, raf = 0, particles = [];
-  let player, rival, keys = {}, touchActions = {};
-  const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
-  const rand = (a,b) => Math.random()*(b-a)+a;
+import * as THREE from './vendor/three.module.js';
 
-  modeButtons.forEach(btn => btn.addEventListener('click', () => {
-    mode = btn.dataset.mode;
-    modeButtons.forEach(b => { const on = b === btn; b.classList.toggle('active', on); b.setAttribute('aria-pressed', on); });
+(() => {
+  const $ = (selector) => document.querySelector(selector);
+  const home = $('#home-screen');
+  const fight = $('#fight-screen');
+  const canvas = $('#game');
+  const roundFlash = $('#round-flash');
+  const hitMessage = $('#hit-message');
+  const modeButtons = [...document.querySelectorAll('.mode-card')];
+  let mode = 'boxing';
+  let active = false;
+  let ended = false;
+  let frameId = 0;
+  let previousTime = 0;
+  let elapsed = 0;
+  let timeLeft = 90;
+  let player;
+  let rival;
+  const keys = Object.create(null);
+  const touch = Object.create(null);
+  const impactFX = [];
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color('#090b12');
+  scene.fog = new THREE.Fog('#090b12', 14, 31);
+  const camera = new THREE.PerspectiveCamera(39, 1, 0.1, 60);
+  camera.position.set(0, 4.45, 11.2);
+  camera.lookAt(0, 1.35, 0);
+  let renderer;
+  let webglError = '';
+  try {
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.65));
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.15;
+  } catch (error) {
+    console.error('WebGL не запустился:', error);
+    webglError = 'Для 3D-боя включи аппаратное ускорение в браузере.';
+  }
+
+  const mat = (color, roughness = 0.78, metalness = 0) => new THREE.MeshStandardMaterial({ color, roughness, metalness });
+  const mats = {
+    floor: mat('#20242e'), matBlack: mat('#11141c'), steel: mat('#717783', .42, .72), cage: new THREE.LineBasicMaterial({ color: '#79808a', transparent: true, opacity: .26 }),
+    ropeRed: mat('#bb3430', .55), ropeWhite: mat('#d6d1c7', .6), skin: mat('#be8065'), skinLight: mat('#d99a76'), skinRival: mat('#986d5b'), skinRivalLight: mat('#bd8970'), hair: mat('#211b22'), hairRival: mat('#3a2928'), shorts: mat('#db3c32', .46), shortsRival: mat('#292e3c', .55), gold: mat('#e1b953', .45), glove: mat('#ed483b', .36), gloveRival: mat('#d7d4ce', .4), gloveDark: mat('#8d211f', .45), white: mat('#f0eee8', .42), eyes: mat('#292323'), floorMark: mat('#73322e', .6), bannerRed: mat('#b9342f'), bannerDark: mat('#181b23'),
+  };
+  scene.add(new THREE.HemisphereLight('#b9c5dd', '#17131b', 2.0));
+  const keyLight = new THREE.DirectionalLight('#ffe4c1', 3.1); keyLight.position.set(-4, 9, 6); scene.add(keyLight);
+  const rimLight = new THREE.DirectionalLight('#ff5143', 2.0); rimLight.position.set(6, 6, -4); scene.add(rimLight);
+  const coolLight = new THREE.PointLight('#718aff', 10, 20); coolLight.position.set(-6, 4, -1); scene.add(coolLight);
+  const topLight = new THREE.PointLight('#fff0d8', 13, 18); topLight.position.set(0, 7, 0); scene.add(topLight);
+
+  function mesh(geometry, material, parent, position, scale) {
+    const object = new THREE.Mesh(geometry, material);
+    if (position) object.position.set(...position);
+    if (scale) object.scale.set(...scale);
+    parent.add(object);
+    return object;
+  }
+  function makeLine(points, material, parent = scene, closed = false) {
+    const geometry = new THREE.BufferGeometry().setFromPoints(points.map(p => new THREE.Vector3(...p)));
+    const line = new THREE.Line(geometry, material);
+    if (closed) line.geometry.setFromPoints([...points, points[0]].map(p => new THREE.Vector3(...p)));
+    parent.add(line);
+    return line;
+  }
+  function canvasLabel(title, subtitle, background) {
+    const c = document.createElement('canvas'); c.width = 512; c.height = 128;
+    const g = c.getContext('2d');
+    g.fillStyle = background; g.fillRect(0, 0, c.width, c.height);
+    g.fillStyle = '#f7f3ec'; g.font = '900 45px Arial'; g.fillText(title, 24, 60);
+    g.fillStyle = '#f5b454'; g.font = '700 18px Arial'; g.fillText(subtitle, 26, 96);
+    const texture = new THREE.CanvasTexture(c); texture.colorSpace = THREE.SRGBColorSpace;
+    return new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide });
+  }
+  function buildArena() {
+    mesh(new THREE.PlaneGeometry(100, 100), mats.matBlack, scene, [0, -.23, 0]).rotation.x = -Math.PI / 2;
+    mesh(new THREE.CylinderGeometry(5.1, 5.1, .28, 8), mats.matBlack, scene, [0, -.03, 0]);
+    mesh(new THREE.CircleGeometry(5, 8), mats.floor, scene, [0, .115, 0]).rotation.x = -Math.PI / 2;
+    // Octagon outline and floor markings.
+    const corners = Array.from({ length: 8 }, (_, i) => {
+      const a = Math.PI / 8 + i * Math.PI / 4;
+      return [4.72 * Math.cos(a), .14, 3.55 * Math.sin(a)];
+    });
+    makeLine(corners, new THREE.LineBasicMaterial({ color: '#a3413b', transparent: true, opacity: .65 }), scene, true);
+    const centerMark = mesh(new THREE.CircleGeometry(1.5, 48), mats.floorMark, scene, [0, .125, 0]);
+    centerMark.rotation.x = -Math.PI / 2; centerMark.material = new THREE.MeshBasicMaterial({ color: '#542d32', transparent: true, opacity: .48, side: THREE.DoubleSide });
+    makeLine(Array.from({ length: 48 }, (_, i) => [1.54 * Math.cos(i * Math.PI / 24), .14, 1.16 * Math.sin(i * Math.PI / 24)]), new THREE.LineBasicMaterial({ color: '#a9443d', transparent: true, opacity: .42 }), scene, true);
+    // Eight steel posts with three padded rails around the cage.
+    corners.forEach(([x, , z], index) => {
+      mesh(new THREE.CylinderGeometry(.075, .1, 3.05, 8), mats.steel, scene, [x, 1.58, z]);
+      const next = corners[(index + 1) % corners.length];
+      for (const y of [.72, 1.28, 1.84]) {
+        const lineMaterial = (index === 0 || index === 1) && y === 1.28 ? mats.ropeRed : mats.ropeWhite;
+        const bar = mesh(new THREE.CylinderGeometry(.026, .026, Math.hypot(next[0] - x, next[2] - z), 7), lineMaterial, scene, [(x + next[0]) / 2, y, (z + next[2]) / 2]);
+        bar.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(next[0] - x, 0, next[2] - z).normalize());
+      }
+      // Fine wire lines, kept translucent so they don't hide either fighter.
+      for (let t = .12; t < .96; t += .12) {
+        const px = THREE.MathUtils.lerp(x, next[0], t), pz = THREE.MathUtils.lerp(z, next[2], t);
+        makeLine([[px, .18, pz], [px, 3.0, pz]], mats.cage);
+      }
+    });
+    for (const z of [-4.05, 4.05]) {
+      const boardMat = canvasLabel('КЛЕТКА', 'АРЕНА · БОЙ НАЧИНАЕТСЯ', z < 0 ? '#9b2e2b' : '#232631');
+      const board = mesh(new THREE.PlaneGeometry(2.55, .67), boardMat, scene, [0, 2.25, z]);
+      if (z > 0) board.rotation.y = Math.PI;
+    }
+    // Crowd: a single instanced mesh keeps the arena lively without a heavy draw call cost.
+    const crowdGeo = new THREE.SphereGeometry(.075, 7, 5);
+    const crowdMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 1, vertexColors: true });
+    const crowd = new THREE.InstancedMesh(crowdGeo, crowdMat, 260);
+    const dummy = new THREE.Object3D(); const color = new THREE.Color();
+    for (let i = 0; i < 260; i++) {
+      const row = Math.floor(i / 52), col = i % 52;
+      const x = -8.8 + col * .345 + (row % 2) * .12;
+      const z = -4.8 - row * .22;
+      dummy.position.set(x, 1.9 + (i % 3) * .28, z); dummy.scale.setScalar(.7 + (i % 4) * .12); dummy.updateMatrix(); crowd.setMatrixAt(i, dummy.matrix);
+      color.set(['#555662', '#51454b', '#67616a', '#3c414b', '#694340'][i % 5]); crowd.setColorAt(i, color);
+    }
+    scene.add(crowd);
+    // Lightbox rig above the fence.
+    for (const x of [-5.5, -2.8, 0, 2.8, 5.5]) {
+      const lamp = mesh(new THREE.BoxGeometry(.72, .12, .24), mats.white, scene, [x, 5.6, -2.7]);
+      const light = new THREE.PointLight(x === 0 ? '#fff0db' : '#e1e5ff', x === 0 ? 7 : 4, 9);
+      light.position.set(x, 5.1, -1.4); scene.add(light);
+      const glow = new THREE.MeshBasicMaterial({ color: '#fff3db', transparent: true, opacity: .2 });
+      mesh(new THREE.ConeGeometry(1.15, 4.8, 20, 1, true), glow, scene, [x, 3.15, -.7]).rotation.x = Math.PI;
+      lamp.material = new THREE.MeshBasicMaterial({ color: '#fff4e2' });
+    }
+  }
+
+  function makeFighter(team) {
+    const isPlayer = team === 'player';
+    const root = new THREE.Group(); scene.add(root);
+    const skin = isPlayer ? mats.skinLight : mats.skinRivalLight;
+    const skinShade = isPlayer ? mats.skin : mats.skinRival;
+    const shorts = isPlayer ? mats.shorts : mats.shortsRival;
+    const glove = isPlayer ? mats.glove : mats.gloveRival;
+    const hair = isPlayer ? mats.hair : mats.hairRival;
+    const body = new THREE.Group(); root.add(body);
+    mesh(new THREE.SphereGeometry(1, 18, 14), skin, body, [0, 1.39, 0], [.38, .58, .28]);
+    mesh(new THREE.SphereGeometry(1, 14, 10), skin, body, [0, 1.72, -.005], [.36, .28, .27]);
+    mesh(new THREE.CylinderGeometry(.105, .13, .2, 10), skinShade, body, [0, 1.92, 0]);
+    mesh(new THREE.SphereGeometry(.25, 18, 14), skin, body, [0, 2.16, .015], [1, 1.07, .88]);
+    mesh(new THREE.SphereGeometry(.254, 16, 10, 0, Math.PI * 2, 0, Math.PI * .58), hair, body, [0, 2.23, .015], [1, .9, .92]);
+    // Face is turned toward local +Z; facial features stay readable from the camera.
+    mesh(new THREE.SphereGeometry(.025, 8, 6), mats.eyes, body, [-.085, 2.19, .224]);
+    mesh(new THREE.SphereGeometry(.025, 8, 6), mats.eyes, body, [.085, 2.19, .224]);
+    mesh(new THREE.BoxGeometry(.1, .018, .018), mats.eyes, body, [0, 2.07, .235]);
+    mesh(new THREE.BoxGeometry(.035, .05, .03), skinShade, body, [-.25, 2.15, .015]);
+    mesh(new THREE.BoxGeometry(.035, .05, .03), skinShade, body, [.25, 2.15, .015]);
+    mesh(new THREE.BoxGeometry(.72, .36, .45), shorts, body, [0, .88, 0]);
+    mesh(new THREE.BoxGeometry(.74, .055, .47), mats.gold, body, [0, 1.08, 0]);
+    // Tiny corner patch on shorts.
+    mesh(new THREE.BoxGeometry(.13, .1, .025), isPlayer ? mats.white : mats.glove, body, [.22, .87, .235]);
+    const legs = [];
+    for (const side of [-1, 1]) {
+      const leg = new THREE.Group(); leg.position.set(side * .19, .77, 0); body.add(leg); legs.push(leg);
+      mesh(new THREE.CapsuleGeometry(.13, .45, 4, 9), skinShade, leg, [0, -.34, 0]);
+      mesh(new THREE.BoxGeometry(.28, .13, .43), mats.matBlack, leg, [0, -.66, .1]);
+      mesh(new THREE.BoxGeometry(.2, .045, .08), isPlayer ? mats.gloveDark : mats.steel, leg, [0, -.69, .28]);
+    }
+    const arms = [];
+    for (const side of [-1, 1]) {
+      const arm = new THREE.Group(); arm.position.set(side * .36, 1.67, .015); body.add(arm);
+      mesh(new THREE.CapsuleGeometry(.12, .3, 4, 9), skin, arm, [0, -.18, .015]);
+      mesh(new THREE.SphereGeometry(.125, 12, 10), skinShade, arm, [0, -.38, .08]);
+      mesh(new THREE.CapsuleGeometry(.115, .3, 4, 9), skin, arm, [0, -.52, .11]);
+      mesh(new THREE.CylinderGeometry(.125, .135, .11, 12), mats.white, arm, [0, -.69, .15]);
+      const fist = mesh(new THREE.SphereGeometry(.18, 14, 12), glove, arm, [0, -.82, .17], [1, .88, 1.08]);
+      mesh(new THREE.BoxGeometry(.18, .035, .025), isPlayer ? mats.gloveDark : mats.white, arm, [0, -.83, .33]);
+      arms.push({ group: arm, fist });
+    }
+    root.position.set(isPlayer ? -1.55 : 1.55, 0, isPlayer ? .12 : -.08);
+    root.rotation.y = isPlayer ? .68 : -.68;
+    return { team, root, body, arms, legs, hp: 100, cooldown: [0, 0], actions: [null, null], block: false, hit: 0, idle: Math.random() * 4, aiWait: 1.1, x: root.position.x };
+  }
+
+  function resize() {
+    if (!renderer) return;
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    renderer.setSize(rect.width, rect.height, false);
+    camera.aspect = rect.width / rect.height;
+    camera.updateProjectionMatrix();
+  }
+  window.addEventListener('resize', resize);
+  buildArena();
+
+  modeButtons.forEach(button => button.addEventListener('click', () => {
+    mode = button.dataset.mode;
+    modeButtons.forEach(item => { const selected = item === button; item.classList.toggle('active', selected); item.setAttribute('aria-pressed', selected); });
   }));
   $('#start-button').addEventListener('click', startFight);
   $('#back-button').addEventListener('click', goHome);
   $('#menu-button').addEventListener('click', goHome);
   $('#rematch-button').addEventListener('click', startFight);
-  document.addEventListener('keydown', e => {
-    const key = e.key.toLowerCase();
-    if (['arrowleft','arrowright',' ','arrowup'].includes(key)) e.preventDefault();
-    keys[key] = true;
-    if ((key === 'enter' || key === ' ') && !active && home.classList.contains('hidden')) startFight();
-    if (key === 'enter' && !home.classList.contains('hidden')) startFight();
-    if (active && !e.repeat) {
-      if (key === 'j' || key === 'z') attack(player, 'jab');
-      if (key === 'k' || key === 'x') attack(player, 'heavy');
-      if (key === 'l' || key === 'c') attack(player, mode === 'mma' ? 'kick' : 'heavy');
-    }
+
+  document.addEventListener('keydown', event => {
+    const code = event.code;
+    if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'Space'].includes(code)) event.preventDefault();
+    keys[code] = true;
+    if (code === 'Enter' && !active && !home.classList.contains('hidden')) startFight();
+    if (!active || event.repeat) return;
+    if (code === 'KeyQ') attack(player, 0);
+    if (code === 'KeyW') attack(player, 1);
+    if (code === 'KeyE' && mode === 'mma') kick(player);
   });
-  document.addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
-  document.querySelectorAll('.mobile-controls button').forEach(btn => {
-    const action = btn.dataset.action;
-    const down = e => { e.preventDefault(); touchActions[action] = true; if (action === 'jab') attack(player, 'jab'); if (action === 'heavy') attack(player, 'heavy'); if (action === 'kick') attack(player, 'kick'); };
-    const up = e => { e.preventDefault(); touchActions[action] = false; };
-    btn.addEventListener('pointerdown', down); btn.addEventListener('pointerup', up); btn.addEventListener('pointercancel', up); btn.addEventListener('pointerleave', up);
+  document.addEventListener('keyup', event => { keys[event.code] = false; });
+  window.addEventListener('blur', () => { for (const code of Object.keys(keys)) keys[code] = false; for (const action of Object.keys(touch)) touch[action] = false; });
+  canvas.addEventListener('contextmenu', event => event.preventDefault());
+  canvas.addEventListener('pointerdown', event => {
+    if (!active) return;
+    event.preventDefault();
+    if (event.button === 0) attack(player, 0);
+    else if (event.button === 2) attack(player, 1);
+    canvas.focus?.();
+  });
+  canvas.tabIndex = 0;
+  document.querySelectorAll('.mobile-controls button').forEach(button => {
+    const action = button.dataset.action;
+    const down = event => {
+      event.preventDefault(); touch[action] = true;
+      if (action === 'leftPunch') attack(player, 0);
+      if (action === 'rightPunch') attack(player, 1);
+      if (action === 'kick') kick(player);
+    };
+    const up = event => { event.preventDefault(); touch[action] = false; };
+    button.addEventListener('pointerdown', down); button.addEventListener('pointerup', up); button.addEventListener('pointercancel', up); button.addEventListener('pointerleave', up);
   });
 
-  function sizeCanvas() {
-    const rect = canvas.getBoundingClientRect(), dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = Math.floor(rect.width*dpr); canvas.height = Math.floor(rect.height*dpr);
-    ctx.setTransform(dpr,0,0,dpr,0,0);
-  }
-  window.addEventListener('resize', sizeCanvas);
   function startFight() {
-    cancelAnimationFrame(raf); home.classList.add('hidden'); fight.classList.remove('hidden');
-    $('#result-overlay').classList.add('hidden'); $('#mode-in-fight').textContent = mode === 'boxing' ? 'БОКС' : 'MMA';
+    if (!renderer) { alert(webglError || 'Не удалось запустить 3D-графику.'); return; }
+    cancelAnimationFrame(frameId);
+    if (player) { scene.remove(player.root); scene.remove(rival.root); }
+    player = makeFighter('player'); rival = makeFighter('rival');
+    home.classList.add('hidden'); fight.classList.remove('hidden');
+    $('#result-overlay').classList.add('hidden');
+    $('#mode-in-fight').textContent = mode === 'boxing' ? 'БОКС · 3D' : 'MMA · 3D';
     $('#round-label').textContent = 'РАУНД 1';
     $('#mobile-controls .control-kick').classList.toggle('hidden', mode !== 'mma');
-    player = makeFighter('player'); rival = makeFighter('rival');
-    elapsed = 0; timeLeft = 90; active = true; ended = false; particles = []; lastFrame = 0;
-    updateHealth(); sizeCanvas(); showFlash('БОЙ!'); raf = requestAnimationFrame(loop);
+    document.querySelector('.kick-hint').classList.toggle('hidden', mode !== 'mma');
+    elapsed = 0; timeLeft = 90; active = true; ended = false; previousTime = 0;
+    updateHud(); resize(); showFlash('БОЙ!'); frameId = requestAnimationFrame(loop);
   }
-  function goHome() { active = false; ended = false; cancelAnimationFrame(raf); fight.classList.add('hidden'); home.classList.remove('hidden'); }
-  function makeFighter(team) { return {team,x:0,hp:100,stamina:100,face:team==='player'?1:-1,attack:0,attackType:'jab',cool:0,block:false,hit:0,flash:0,step:0,knock:0}; }
-  function showFlash(text) { roundFlash.textContent=text; roundFlash.classList.remove('show'); void roundFlash.offsetWidth; roundFlash.classList.add('show'); }
-  function popHit(text) { hitMessage.textContent=text; hitMessage.classList.remove('show'); void hitMessage.offsetWidth; hitMessage.classList.add('show'); }
+  function goHome() {
+    active = false; ended = false; cancelAnimationFrame(frameId); fight.classList.add('hidden'); home.classList.remove('hidden');
+  }
+  function showFlash(text) { roundFlash.textContent = text; roundFlash.classList.remove('show'); void roundFlash.offsetWidth; roundFlash.classList.add('show'); }
+  function popHit(text) { hitMessage.textContent = text; hitMessage.classList.remove('show'); void hitMessage.offsetWidth; hitMessage.classList.add('show'); }
 
-  function loop(now) {
-    if (!active) return;
-    if (!lastFrame) lastFrame=now;
-    const dt=Math.min((now-lastFrame)/1000,.04); lastFrame=now; elapsed+=dt; timeLeft-=dt;
-    update(dt); render();
-    if (timeLeft<=0 && !ended) finish(player.hp >= rival.hp ? 'win' : 'lose', 'ВРЕМЯ ВЫШЛО');
-    if (active) raf=requestAnimationFrame(loop);
+  function attack(fighter, side) {
+    if (!active || !fighter || fighter.block || fighter.cooldown[side] > 0 || fighter.hp <= 0) return;
+    fighter.actions[side] = { time: 0, duration: side === 0 ? .39 : .52, type: side === 0 ? 'jab' : 'cross', hitDone: false };
+    fighter.cooldown[side] = side === 0 ? .43 : .62;
+  }
+  function kick(fighter) {
+    if (!active || mode !== 'mma' || fighter.cooldown[0] > 0 || fighter.block) return;
+    fighter.actions[0] = { time: 0, duration: .67, type: 'kick', hitDone: false };
+    fighter.cooldown[0] = .84;
+  }
+  function updateFighter(fighter, dt) {
+    fighter.idle += dt;
+    fighter.cooldown[0] = Math.max(0, fighter.cooldown[0] - dt); fighter.cooldown[1] = Math.max(0, fighter.cooldown[1] - dt);
+    fighter.hit = Math.max(0, fighter.hit - dt);
+    if (fighter === rival) fighter.block = fighter.hp < 35 && Math.random() < dt * .7;
+    fighter.body.position.y = Math.sin(fighter.idle * 4.2) * .025 + (fighter.hit > 0 ? .05 : 0);
+    fighter.root.position.x = fighter.x;
+    fighter.arms.forEach(({ group }, side) => {
+      const action = fighter.actions[side];
+      if (action) {
+        action.time += dt;
+        const p = Math.min(1, action.time / action.duration);
+        const reach = Math.sin(Math.PI * p);
+        if (action.type === 'kick') {
+          fighter.legs[1].rotation.x = -reach * 1.22;
+          fighter.legs[1].rotation.z = -.16;
+        } else {
+          group.rotation.x = -.35 - reach * (action.type === 'jab' ? .82 : 1.08);
+          group.rotation.z = (side === 0 ? -.10 : .10) + (side === 0 ? -.16 : .16) * reach;
+        }
+        if (!action.hitDone && p > .42 && p < .68) { action.hitDone = true; tryHit(fighter, action); }
+        if (p >= 1) { fighter.actions[side] = null; group.rotation.set(0, 0, 0); fighter.legs[1].rotation.set(0, 0, 0); }
+      } else {
+        group.rotation.x = THREE.MathUtils.lerp(group.rotation.x, -.35, dt * 8);
+        group.rotation.z = THREE.MathUtils.lerp(group.rotation.z, side === 0 ? -.1 : .1, dt * 8);
+      }
+    });
+    if (fighter === player) fighter.block = !!(keys.Space || keys.ShiftLeft || keys.ShiftRight || touch.block);
+    if (fighter.block) fighter.arms.forEach(({ group }, i) => { if (!fighter.actions[i]) { group.rotation.x = THREE.MathUtils.lerp(group.rotation.x, -1.12, dt * 8); group.rotation.z = THREE.MathUtils.lerp(group.rotation.z, i === 0 ? -.34 : .34, dt * 8); } });
+  }
+  function tryHit(attacker, action) {
+    const defender = attacker === player ? rival : player;
+    const distance = Math.abs(attacker.x - defender.x);
+    const range = action.type === 'kick' ? 2.75 : 2.28;
+    if (distance > range) return;
+    const damage = action.type === 'kick' ? 20 : action.type === 'jab' ? 11 : 16;
+    const landed = defender.block ? damage * .18 : damage * (.88 + Math.random() * .24);
+    defender.hp = Math.max(0, defender.hp - landed); defender.hit = .22;
+    spawnImpact((attacker.x + defender.x) / 2, action.type === 'kick' ? 1.0 : 1.58);
+    if (attacker === player) popHit(defender.block ? 'БЛОК!' : action.type === 'kick' ? 'ЛОУ-КИК!' : action.type === 'jab' ? 'ЛЕВЫЙ!' : 'ПРАВЫЙ!');
+    updateHud();
+    if (defender.hp <= 0) finish(attacker === player ? 'win' : 'lose', 'НОКАУТ');
+  }
+  function updateHud() {
+    if (!player || !rival) return;
+    $('#player-health').style.width = `${player.hp}%`; $('#enemy-health').style.width = `${rival.hp}%`;
+    $('#player-health-text').textContent = Math.ceil(player.hp); $('#enemy-health-text').textContent = Math.ceil(rival.hp);
+  }
+  function finish(result, reason) {
+    if (ended) return; ended = true; active = false;
+    $('#result-title').textContent = result === 'win' ? 'ПОБЕДА!' : 'ПОРАЖЕНИЕ';
+    $('#result-title').style.color = result === 'win' ? '#c5f36a' : '#f34c3c';
+    $('#result-copy').textContent = reason === 'НОКАУТ' ? (result === 'win' ? 'Красиво. Этот октагон теперь твой.' : 'Тяжёлый бой. Реванш ждёт.') : (result === 'win' ? 'Ты забираешь раунд по очкам.' : 'Соперник оказался точнее по очкам.');
+    $('#result-overlay').classList.remove('hidden');
+  }
+  function spawnImpact(x, y) {
+    const group = new THREE.Group(); group.position.set(x, y, .05); scene.add(group);
+    const material = new THREE.MeshBasicMaterial({ color: '#ffb04d' });
+    for (let i = 0; i < 8; i++) {
+      const bit = mesh(new THREE.SphereGeometry(.045 + Math.random() * .04, 6, 5), material, group, [0, 0, 0]);
+      const a = Math.random() * Math.PI * 2, speed = .8 + Math.random() * 2.1;
+      bit.userData.velocity = new THREE.Vector3(Math.cos(a) * speed, Math.sin(a) * speed, (Math.random() - .5) * 1.4);
+    }
+    impactFX.push({ group, life: .36 });
+  }
+  function updateEffects(dt) {
+    for (let i = impactFX.length - 1; i >= 0; i--) {
+      const fx = impactFX[i]; fx.life -= dt;
+      fx.group.children.forEach(bit => { bit.position.addScaledVector(bit.userData.velocity, dt); bit.userData.velocity.y -= 5 * dt; });
+      if (fx.life <= 0) { scene.remove(fx.group); fx.group.children.forEach(bit => { bit.geometry.dispose(); }); impactFX.splice(i, 1); }
+    }
   }
   function update(dt) {
-    const w=canvas.clientWidth, floor=canvas.clientHeight*.79, scale=clamp(canvas.clientHeight/420,.72,1.15);
-    player.x ||= w*.34; rival.x ||= w*.66;
-    const minX=50, maxX=w-50, dist=Math.abs(rival.x-player.x);
-    player.face = player.x < rival.x ? 1 : -1; rival.face=-player.face;
-    const goL=keys.a||keys.arrowleft||touchActions.left, goR=keys.d||keys.arrowright||touchActions.right;
-    player.block=!!(keys[' ']||keys.shift||touchActions.block);
-    let speed=205*scale;
-    if (goL && !goR && !player.block) player.x-=speed*dt;
-    if (goR && !goL && !player.block) player.x+=speed*dt;
-    if ((goL||goR) && !player.attack) player.step+=dt*10;
-    player.x=clamp(player.x,minX,maxX);
-    // Rival closes distance and picks shots, with readable pauses.
-    rival.block = rival.hp<34 && Math.random()<.012;
-    if (dist>105*scale) rival.x += rival.x>player.x ? -115*scale*dt : 115*scale*dt;
-    else if (dist<72*scale) rival.x += rival.x>player.x ? 74*scale*dt : -74*scale*dt;
-    if (Math.random()<dt*.6 && dist<155*scale && rival.cool<=0) attack(rival,Math.random()<(mode==='mma'?.36:.8)?'jab':(mode==='mma'?'kick':'heavy'));
-    [player,rival].forEach(f=>{f.attack=Math.max(0,f.attack-dt);f.cool=Math.max(0,f.cool-dt);f.hit=Math.max(0,f.hit-dt);f.flash=Math.max(0,f.flash-dt);f.knock*=Math.pow(.025,dt);f.x=clamp(f.x+f.knock*dt,minX,maxX);});
-    // Hit connects near the active part of each animation.
-    [player,rival].forEach(f=>{
-      if(f.attack>0 && !f.didHit && f.attack<.21){
-        const enemy=f===player?rival:player;
-        if(Math.abs(f.x-enemy.x)<(f.attackType==='kick'?145:122)*scale){
-          f.didHit=true; const blocking=enemy.block; const base=f.attackType==='jab'?9:f.attackType==='kick'?18:16;
-          const damage=blocking?base*.22:base*rand(.83,1.17); enemy.hp=Math.max(0,enemy.hp-damage); enemy.hit=.23; enemy.flash=.13; enemy.knock=(f.face)* (blocking?60:180)*scale; updateHealth();
-          if(!blocking){makeSparks((f.x+enemy.x)/2, floor-65*scale); popHit(f.attackType==='jab'?'ЧЁТКО!':f.attackType==='kick'?'ЛОУ-КИК!':'МОЩНО!');}
-          else if(f===player) popHit('БЛОК!');
-          if(enemy.hp<=0) finish(f===player?'win':'lose','НОКАУТ');
-        }
-      }
-      if(f.attack<=0) f.didHit=false;
-    });
-    timeLeft=Math.max(0,timeLeft); $('#timer').textContent=`${String(Math.floor(timeLeft/60)).padStart(2,'0')}:${String(Math.floor(timeLeft%60)).padStart(2,'0')}`;
-    particles=particles.filter(p=>p.life>0); particles.forEach(p=>{p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=330*dt;p.life-=dt;});
-  }
-  function attack(f,type) {
-    if(!active||!f||f.cool>0||f.block)return;
-    f.attack=type==='jab'?.31:type==='kick'?.48:.42; f.attackType=type; f.cool=type==='jab'?.38:type==='kick'?.78:.68; f.didHit=false; f.stamina=Math.max(0,f.stamina-(type==='jab'?5:12));
-  }
-  function updateHealth(){
-    if(!player||!rival)return;
-    $('#player-health').style.width=player.hp+'%'; $('#enemy-health').style.width=rival.hp+'%';
-    $('#player-health-text').textContent=Math.ceil(player.hp); $('#enemy-health-text').textContent=Math.ceil(rival.hp);
-  }
-  function finish(result,reason){if(ended)return;ended=true;active=false;$('#result-title').textContent=result==='win'?'ПОБЕДА!':'ПОРАЖЕНИЕ';$('#result-title').style.color=result==='win'?'#c5f36a':'#f34c3c';$('#result-copy').textContent=reason==='НОКАУТ'?(result==='win'?'Красиво. Этот октагон теперь твой.':'Тяжёлый бой. Реванш ждёт.'):(result==='win'?'Ты забираешь раунд по очкам.':'Соперник оказался точнее по очкам.');$('#result-overlay').classList.remove('hidden');}
-  function makeSparks(x,y){for(let i=0;i<8;i++)particles.push({x,y,vx:rand(-160,160),vy:rand(-180,40),life:rand(.15,.4),size:rand(2,5)});}
-
-  function render(){
-    const w=canvas.clientWidth,h=canvas.clientHeight;if(!w||!h)return;
-    const sx=w/900, sy=h/450; ctx.setTransform((window.devicePixelRatio||1)*sx,0,0,(window.devicePixelRatio||1)*sy,0,0);
-    const g=ctx.createLinearGradient(0,0,0,450);g.addColorStop(0,'#171924');g.addColorStop(.6,'#10131b');g.addColorStop(1,'#20212b');ctx.fillStyle=g;ctx.fillRect(0,0,900,450);
-    // Arena lights and crowd
-    for(let i=0;i<9;i++){let x=30+i*106;ctx.fillStyle='rgba(255,255,255,.025)';ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x+35,0);ctx.lineTo(x+110,215);ctx.lineTo(x-45,215);ctx.fill();}
-    ctx.fillStyle='#090b11';ctx.fillRect(0,110,900,115);
-    for(let i=0;i<145;i++){let x=(i*73)%900,y=124+((i*41)%83);ctx.fillStyle=['#323440','#49434a','#292d37','#5b4747','#343741'][i%5];ctx.globalAlpha=.32+((i%4)*.1);ctx.beginPath();ctx.arc(x,y,2+(i%3),0,Math.PI*2);ctx.fill();}ctx.globalAlpha=1;
-    // corner lights and arena banners
-    ctx.fillStyle='#f34c3c';ctx.globalAlpha=.85;ctx.fillRect(60,112,172,3);ctx.fillRect(668,112,172,3);ctx.globalAlpha=.18;ctx.fillRect(60,115,172,46);ctx.fillRect(668,115,172,46);ctx.globalAlpha=1;
-    ctx.font='800 11px Manrope, sans-serif';ctx.fillStyle='#f0eee9';ctx.globalAlpha=.6;ctx.fillText('К Л Е Т К А',83,144);ctx.fillText(mode==='boxing'?'БОКС · РАУНД 1':'MMA · РАУНД 1',678,144);ctx.globalAlpha=1;
-    // cage / ring geometry
-    const floor=354;ctx.fillStyle='#171a23';ctx.fillRect(0,202,900,162);
-    for(let y=225;y<348;y+=40){ctx.strokeStyle='rgba(218,220,227,.18)';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(900,y);ctx.stroke();}
-    [25,875].forEach(x=>{ctx.strokeStyle='rgba(243,76,60,.64)';ctx.lineWidth=5;ctx.beginPath();ctx.moveTo(x,204);ctx.lineTo(x,floor);ctx.stroke();});
-    ctx.fillStyle='#252833';ctx.fillRect(0,floor,900,96);ctx.strokeStyle='rgba(255,255,255,.1)';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(0,floor);ctx.lineTo(900,floor);ctx.stroke();
-    ctx.fillStyle='rgba(243,76,60,.08)';ctx.beginPath();ctx.ellipse(450,368,260,28,0,0,Math.PI*2);ctx.fill();ctx.strokeStyle='rgba(243,76,60,.21)';ctx.lineWidth=1;ctx.beginPath();ctx.ellipse(450,368,260,28,0,0,Math.PI*2);ctx.stroke();
-    // canvas coordinate fighters normalized to 900 width
-    const scale=Math.min(h/420,1.12), p={...player,x:player.x/sx}, r={...rival,x:rival.x/sx};
-    drawFighter(p,floor,scale);drawFighter(r,floor,scale);
-    // floor sparks
-    particles.forEach(p=>{ctx.globalAlpha=clamp(p.life*3,0,1);ctx.fillStyle='#ffb04d';ctx.beginPath();ctx.arc(p.x/sx,p.y/sy,p.size,0,Math.PI*2);ctx.fill();});ctx.globalAlpha=1;
-    // soft vignette
-    const vg=ctx.createRadialGradient(450,210,130,450,210,550);vg.addColorStop(.4,'rgba(0,0,0,0)');vg.addColorStop(1,'rgba(0,0,0,.42)');ctx.fillStyle=vg;ctx.fillRect(0,0,900,450);
-  }
-  function drawFighter(f,floor,scale){
-    const x=f.x, face=f.face, walk=Math.sin(f.step||elapsed*7)*4, isPlayer=f.team==='player', baseY=floor;
-    ctx.save();ctx.translate(x,baseY);ctx.scale(face,1);const s=scale;ctx.scale(s,s);
-    ctx.globalAlpha=.28;ctx.fillStyle='#000';ctx.beginPath();ctx.ellipse(0,5,39,9,0,0,Math.PI*2);ctx.fill();ctx.globalAlpha=1;
-    if(f.hit>0)ctx.translate(-face*7,0);
-    const skin=isPlayer?'#c88d6c':'#b58b75', shade=isPlayer?'#9c614f':'#785b55', shorts=isPlayer?'#e74538':'#343a4b', glove=isPlayer?'#f1483d':'#dedbd4';
-    // legs
-    ctx.strokeStyle=skin;ctx.lineWidth=15;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(-10,-51);ctx.lineTo(-17+walk,-17);ctx.lineTo(-23+walk,0);ctx.moveTo(12,-51);ctx.lineTo(20-walk,-18);ctx.lineTo(27-walk,0);ctx.stroke();
-    ctx.fillStyle='#151720';ctx.beginPath();ctx.ellipse(-24+walk,0,17,7,-.07,0,Math.PI*2);ctx.ellipse(28-walk,0,17,7,.05,0,Math.PI*2);ctx.fill();
-    // shorts and core
-    ctx.fillStyle=shorts;ctx.beginPath();ctx.moveTo(-28,-122);ctx.lineTo(26,-122);ctx.lineTo(34,-59);ctx.quadraticCurveTo(0,-48,-31,-59);ctx.closePath();ctx.fill();ctx.fillStyle='#f4c55d';ctx.fillRect(-27,-121,54,5);
-    ctx.fillStyle=skin;ctx.beginPath();ctx.moveTo(-22,-206);ctx.quadraticCurveTo(-37,-189,-29,-125);ctx.lineTo(27,-125);ctx.quadraticCurveTo(35,-182,22,-206);ctx.closePath();ctx.fill();
-    ctx.fillStyle=shade;ctx.globalAlpha=.3;ctx.beginPath();ctx.ellipse(0,-148,9,26,0,0,Math.PI*2);ctx.fill();ctx.globalAlpha=1;
-    // arms positions and striking pose
-    const punching=f.attack>0, heavy=punching&&f.attackType!=='jab';
-    const frontX=punching? (f.attackType==='kick'?42:76):31, frontY=punching?(f.attackType==='kick'?-125:-176):-171;
-    ctx.strokeStyle=skin;ctx.lineWidth=17;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(20,-192);ctx.lineTo(42,-165);ctx.lineTo(frontX,frontY);ctx.moveTo(-21,-192);ctx.lineTo(-38,-158);ctx.lineTo(-25,-139);ctx.stroke();
-    // wraps
-    ctx.fillStyle=isPlayer?'#fff1dc':'#ece8df';ctx.beginPath();ctx.arc(frontX,frontY,heavy?14:12,0,Math.PI*2);ctx.fill();
-    ctx.fillStyle=glove;ctx.beginPath();ctx.ellipse(frontX+8,frontY-2,heavy?17:14,heavy?15:12,-.2,0,Math.PI*2);ctx.fill();ctx.fillStyle=shade;ctx.globalAlpha=.16;ctx.beginPath();ctx.ellipse(frontX+5,frontY+2,7,4,0,0,Math.PI*2);ctx.fill();ctx.globalAlpha=1;
-    ctx.fillStyle=glove;ctx.beginPath();ctx.ellipse(-25,-139,15,13,.1,0,Math.PI*2);ctx.fill();
-    if(f.attack>0 && f.attackType==='kick'){
-      ctx.strokeStyle=skin;ctx.lineWidth=18;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(7,-69);ctx.lineTo(39,-92);ctx.lineTo(88,-116);ctx.stroke();
-      ctx.fillStyle='#171822';ctx.beginPath();ctx.ellipse(98,-119,19,8,-.25,0,Math.PI*2);ctx.fill();
+    elapsed += dt; timeLeft -= dt;
+    const speed = 2.75;
+    const left = keys.ArrowLeft || keys.KeyA || touch.left;
+    const right = keys.ArrowRight || keys.KeyD || touch.right;
+    if (!player.block) {
+      if (left && !right) player.x -= speed * dt;
+      if (right && !left) player.x += speed * dt;
     }
-    // head
-    ctx.fillStyle=skin;ctx.beginPath();ctx.ellipse(0,-225,24,30,0,0,Math.PI*2);ctx.fill();ctx.fillStyle=isPlayer?'#211c22':'#24212a';ctx.beginPath();ctx.arc(0,-238,25,Math.PI,Math.PI*2);ctx.quadraticCurveTo(20,-265,23,-235);ctx.fill();
-    ctx.strokeStyle='#53372f';ctx.lineWidth=2.5;ctx.beginPath();ctx.moveTo(4,-224);ctx.lineTo(12,-223);ctx.moveTo(7,-211);ctx.quadraticCurveTo(14,-208,18,-212);ctx.stroke();ctx.fillStyle='#2e2525';ctx.beginPath();ctx.arc(11,-228,2,0,Math.PI*2);ctx.fill();
-    // sweat/headband
-    if(isPlayer){ctx.strokeStyle='#ef493d';ctx.lineWidth=5;ctx.beginPath();ctx.arc(0,-231,24,Math.PI*1.1,Math.PI*1.92);ctx.stroke();}
-    // block guard
-    if(f.block){ctx.strokeStyle=skin;ctx.lineWidth=17;ctx.beginPath();ctx.moveTo(19,-194);ctx.lineTo(34,-219);ctx.moveTo(-20,-194);ctx.lineTo(-34,-217);ctx.stroke();ctx.fillStyle=glove;ctx.beginPath();ctx.arc(34,-221,14,0,Math.PI*2);ctx.arc(-34,-221,14,0,Math.PI*2);ctx.fill();}
-    if(f.flash>0){ctx.globalCompositeOperation='screen';ctx.fillStyle='rgba(255,255,255,.55)';ctx.beginPath();ctx.ellipse(0,-180,35,70,0,0,Math.PI*2);ctx.fill();}
-    ctx.restore();
+    player.x = THREE.MathUtils.clamp(player.x, -3.3, 3.3);
+    const distance = Math.abs(rival.x - player.x);
+    rival.aiWait -= dt;
+    if (distance > 1.82) rival.x += Math.sign(player.x - rival.x) * 1.25 * dt;
+    else if (distance < 1.22) rival.x -= Math.sign(player.x - rival.x) * .58 * dt;
+    if (rival.aiWait <= 0 && distance < 2.9) {
+      if (mode === 'mma' && Math.random() < .24) kick(rival);
+      else attack(rival, Math.random() < .5 ? 0 : 1);
+      rival.aiWait = .65 + Math.random() * .68;
+    } else if (rival.aiWait <= 0) rival.aiWait = .22;
+    updateFighter(player, dt); updateFighter(rival, dt); updateEffects(dt);
+    timeLeft = Math.max(0, timeLeft);
+    $('#timer').textContent = `${String(Math.floor(timeLeft / 60)).padStart(2, '0')}:${String(Math.floor(timeLeft % 60)).padStart(2, '0')}`;
+    if (timeLeft <= 0 && !ended) finish(player.hp >= rival.hp ? 'win' : 'lose', 'ВРЕМЯ ВЫШЛО');
   }
-  // Keep canvas's logical 900x450 drawing coordinates aligned while responsive CSS scales it.
+  function loop(now) {
+    if (fight.classList.contains('hidden')) return;
+    if (!previousTime) previousTime = now;
+    const dt = Math.min((now - previousTime) / 1000, .04); previousTime = now;
+    if (active) update(dt);
+    if (renderer) renderer.render(scene, camera);
+    frameId = requestAnimationFrame(loop);
+  }
+
+  if (webglError) {
+    const message = document.createElement('div'); message.className = 'webgl-warning'; message.textContent = webglError; canvas.parentElement.append(message);
+  }
 })();

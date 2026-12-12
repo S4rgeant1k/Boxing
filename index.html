@@ -5,10 +5,10 @@
         <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://vilonx-01.github.io https://cdn.jsdelivr.net; worker-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
         <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
         <meta name="theme-color" content="#0c0e11">
-        <title>Wreckbox 3D — бета-версия</title>
+        <title>Wreckbox 2.5D — бета-версия</title>
         <meta name="description" content="Wreckbox — браузерная песочница разрушений. Играй прямо на сайте.">
         <meta property="og:type" content="website">
-        <meta property="og:title" content="Wreckbox 3D — бета-версия">
+        <meta property="og:title" content="Wreckbox 2.5D — бета-версия">
         <meta property="og:description" content="Браузерная песочница разрушений.">
         <meta property="og:url" content="https://s4rgeant1k.github.io/Boxing/">
         <meta name="twitter:card" content="summary">
@@ -6198,8 +6198,8 @@
                     <label class="chk" id="set3DRow">
                         <input type="checkbox" id="set3D">
                         <span>
-                            3D-режим — Бета
-                            <small>Отдельная объёмная версия: город, свободная камера и разрушаемые здания</small>
+                            2.5D-режим — Бета
+                            <small>Объёмный город с видом сбоку и разрушаемыми зданиями</small>
                         </span>
                     </label>
                     <label class="chk">
@@ -6739,11 +6739,11 @@
             )();
         </script>
 
-        <div id="wreck3dLayer" hidden aria-label="Wreckbox 3D beta">
+        <div id="wreck3dLayer" hidden aria-label="Wreckbox 2.5D beta">
             <canvas id="wreck3dCanvas" tabindex="0" aria-label="Объёмный город для разрушения"></canvas>
             <div class="w3dHud">
                 <div class="w3dTop">
-                    <div class="w3dBrand"><strong>WRECKBOX</strong><span class="w3dBeta">3D · БЕТА</span></div>
+                    <div class="w3dBrand"><strong>WRECKBOX</strong><span class="w3dBeta">2.5D · БЕТА</span></div>
                     <div class="w3dStats" id="w3dStats">Снос: 0% · Обломки: 0</div>
                 </div>
                 <div class="w3dTools" role="toolbar" aria-label="Инструменты 3D режима">
@@ -6754,7 +6754,7 @@
                     <button type="button" id="w3dReset">НОВЫЙ ГОРОД · R</button>
                     <button type="button" id="w3dBack">НАЗАД В МЕНЮ · ESC</button>
                 </div>
-                <div class="w3dHelp">Перетаскивай мышью — вращение камеры · Колесо — приближение · Выбери инструмент и нажми на город</div>
+                <div class="w3dHelp">Вид сбоку · Перетаскивай мышью — сдвиг вида · Колесо — масштаб · Выбери инструмент и нажми на город</div>
             </div>
         </div>
         <script defer src="wreckbox-3d.bundle.js?v=beta-3d-mode-1"></script>

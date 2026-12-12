@@ -17,7 +17,7 @@ import * as THREE from 'three';
   const scene = new THREE.Scene();
   scene.background = new THREE.Color('#91c9ef');
   scene.fog = new THREE.Fog('#91c9ef', 34, 90);
-  const camera = new THREE.PerspectiveCamera(48, 1, .1, 130);
+  const camera = new THREE.OrthographicCamera(-18, 18, 10, -10, .1, 180);
   const ambient = new THREE.HemisphereLight('#f1f7ff', '#66594a', 2.2); scene.add(ambient);
   const sun = new THREE.DirectionalLight('#fff1c6', 3.0); sun.position.set(-12, 24, 14); scene.add(sun);
   const fill = new THREE.DirectionalLight('#a5d7ff', 1.4); fill.position.set(16, 9, -12); scene.add(fill);
@@ -25,8 +25,8 @@ import * as THREE from 'three';
   let renderer = null;
   let running = false;
   let lastTime = 0;
-  let yaw = .74, pitch = .53, distance = 32;
-  const target = new THREE.Vector3(0, 2, 0);
+  let viewHeight = 19;
+  const target = new THREE.Vector3(0, 7, 0);
   const raycaster = new THREE.Raycaster();
   const pointer = new THREE.Vector2();
   const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
@@ -152,15 +152,20 @@ import * as THREE from 'three';
     document.querySelectorAll('[data-w3d-tool]').forEach(b => b.classList.toggle('active', b.dataset.w3dTool === next));
   }
   function updateCamera() {
-    const cp = Math.cos(pitch);
-    camera.position.set(target.x + distance * cp * Math.sin(yaw), target.y + distance * Math.sin(pitch), target.z + distance * cp * Math.cos(yaw));
-    camera.lookAt(target);
+    // Fixed near-horizontal orthographic camera: 3D geometry remains volumetric,
+    // while the playfield reads as a side-on 2.5D city scene.
+    camera.position.set(target.x, target.y + 8, 50);
+    camera.lookAt(target.x, target.y, 0);
   }
   function resize() {
     if (!renderer) return;
     const r = layer.getBoundingClientRect();
     if (!r.width || !r.height) return;
-    renderer.setSize(r.width, r.height, false); camera.aspect = r.width / r.height; camera.updateProjectionMatrix();
+    renderer.setSize(r.width, r.height, false);
+    camera.left = -viewHeight * r.width / r.height / 2;
+    camera.right = viewHeight * r.width / r.height / 2;
+    camera.top = viewHeight / 2; camera.bottom = -viewHeight / 2;
+    camera.updateProjectionMatrix();
   }
   function selectBuilding(building) {
     selected = building;
@@ -238,7 +243,13 @@ import * as THREE from 'three';
     const d = canvas.userDataDrag; if (!d) return;
     const dx = e.clientX - d.lastX, dy = e.clientY - d.lastY;
     if (Math.abs(e.clientX - d.x) + Math.abs(e.clientY - d.y) > 5) d.moved = true;
-    if (d.moved) { yaw -= dx * .006; pitch = THREE.MathUtils.clamp(pitch + dy * .005, .16, 1.12); updateCamera(); }
+    if (d.moved) {
+      const rect = canvas.getBoundingClientRect();
+      const unitsPerPixel = viewHeight / Math.max(1, rect.height);
+      target.x = THREE.MathUtils.clamp(target.x - dx * unitsPerPixel, -25, 25);
+      target.y = THREE.MathUtils.clamp(target.y + dy * unitsPerPixel, 2, 15);
+      updateCamera();
+    }
     d.lastX = e.clientX; d.lastY = e.clientY;
   }
   function onPointerUp(e) {
@@ -277,13 +288,13 @@ import * as THREE from 'three';
         renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5)); renderer.outputColorSpace = THREE.SRGBColorSpace; renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.12;
         createWorld(); resize();
         canvas.addEventListener('pointerdown', onPointerDown); canvas.addEventListener('pointermove', onPointerMove); canvas.addEventListener('pointerup', onPointerUp);
-        canvas.addEventListener('contextmenu', e => e.preventDefault()); canvas.addEventListener('wheel', e => { e.preventDefault(); distance = THREE.MathUtils.clamp(distance + e.deltaY * .018, 12, 54); updateCamera(); }, { passive: false });
+        canvas.addEventListener('contextmenu', e => e.preventDefault()); canvas.addEventListener('wheel', e => { e.preventDefault(); viewHeight = THREE.MathUtils.clamp(viewHeight + e.deltaY * .018, 13, 34); resize(); updateCamera(); }, { passive: false });
       }
       if (menu) menu.hidden = true;
       layer.hidden = false; running = true; lastTime = 0; resize(); updateCamera(); frame = requestAnimationFrame(loop); canvas.focus();
     } catch (error) {
       console.error('Wreckbox 3D beta failed to start', error);
-      alert('Не удалось запустить 3D-режим. Проверь аппаратное ускорение в браузере.');
+      alert('Не удалось запустить 2.5D-режим. Проверь аппаратное ускорение в браузере.');
     }
   }
   function exit() { running = false; cancelAnimationFrame(frame); layer.hidden = true; if (menu) menu.hidden = false; }

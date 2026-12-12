@@ -25,8 +25,9 @@ import * as THREE from 'three';
   scene.background = new THREE.Color('#090b12');
   scene.fog = new THREE.Fog('#090b12', 14, 31);
   const camera = new THREE.PerspectiveCamera(39, 1, 0.1, 60);
-  camera.position.set(0, 4.45, 11.2);
-  camera.lookAt(0, 1.35, 0);
+  // Low side-on 2.5D camera: both ring axes remain playable, but the bout reads like a side view.
+  camera.position.set(0, 3.65, 12.2);
+  camera.lookAt(0, 1.18, 0);
   let renderer;
   let webglError = '';
   try {
@@ -173,9 +174,10 @@ import * as THREE from 'three';
       mesh(new THREE.BoxGeometry(.18, .035, .025), isPlayer ? mats.gloveDark : mats.white, arm, [0, -.83, .33]);
       arms.push({ group: arm, fist });
     }
-    root.position.set(isPlayer ? -1.55 : 1.55, 0, isPlayer ? .12 : -.08);
-    root.rotation.y = isPlayer ? .68 : -.68;
-    return { team, root, body, arms, legs, hp: 100, cooldown: [0, 0], actions: [null, null], block: false, hit: 0, idle: Math.random() * 4, aiWait: 1.1, x: root.position.x };
+    const startX = isPlayer ? -1.55 : 1.55;
+    const startZ = isPlayer ? .35 : -.35;
+    root.position.set(startX, 0, startZ);
+    return { team, root, body, arms, legs, hp: 100, cooldown: [0, 0], actions: [null, null], block: false, hit: 0, idle: Math.random() * 4, aiWait: 1.1, x: startX, z: startZ };
   }
 
   function resize() {
@@ -200,7 +202,7 @@ import * as THREE from 'three';
 
   document.addEventListener('keydown', event => {
     const code = event.code;
-    if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'Space'].includes(code)) event.preventDefault();
+    if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space'].includes(code)) event.preventDefault();
     keys[code] = true;
     if (code === 'Enter' && !active && !home.classList.contains('hidden')) startFight();
     if (!active || event.repeat) return;
@@ -267,7 +269,9 @@ import * as THREE from 'three';
     fighter.hit = Math.max(0, fighter.hit - dt);
     if (fighter === rival) fighter.block = fighter.hp < 35 && Math.random() < dt * .7;
     fighter.body.position.y = Math.sin(fighter.idle * 4.2) * .025 + (fighter.hit > 0 ? .05 : 0);
-    fighter.root.position.x = fighter.x;
+    fighter.root.position.set(fighter.x, 0, fighter.z);
+    const opponent = fighter === player ? rival : player;
+    fighter.root.rotation.y = Math.atan2(opponent.x - fighter.x, opponent.z - fighter.z);
     fighter.arms.forEach(({ group }, side) => {
       const action = fighter.actions[side];
       if (action) {
@@ -293,16 +297,22 @@ import * as THREE from 'three';
   }
   function tryHit(attacker, action) {
     const defender = attacker === player ? rival : player;
-    const distance = Math.abs(attacker.x - defender.x);
+    const distance = Math.hypot(attacker.x - defender.x, attacker.z - defender.z);
     const range = action.type === 'kick' ? 2.75 : 2.28;
     if (distance > range) return;
     const damage = action.type === 'kick' ? 20 : action.type === 'jab' ? 11 : 16;
     const landed = defender.block ? damage * .18 : damage * (.88 + Math.random() * .24);
     defender.hp = Math.max(0, defender.hp - landed); defender.hit = .22;
-    spawnImpact((attacker.x + defender.x) / 2, action.type === 'kick' ? 1.0 : 1.58);
+    spawnImpact((attacker.x + defender.x) / 2, action.type === 'kick' ? 1.0 : 1.58, (attacker.z + defender.z) / 2);
     if (attacker === player) popHit(defender.block ? 'БЛОК!' : action.type === 'kick' ? 'ЛОУ-КИК!' : action.type === 'jab' ? 'ЛЕВЫЙ!' : 'ПРАВЫЙ!');
     updateHud();
     if (defender.hp <= 0) finish(attacker === player ? 'win' : 'lose', 'НОКАУТ');
+  }
+  function keepInsideRing(fighter) {
+    // Ellipse fits inside the octagon, leaving a small safety margin from the cage.
+    const rx = 3.55, rz = 2.48;
+    const radius = Math.hypot(fighter.x / rx, fighter.z / rz);
+    if (radius > 1) { fighter.x /= radius; fighter.z /= radius; }
   }
   function updateHud() {
     if (!player || !rival) return;
@@ -316,8 +326,8 @@ import * as THREE from 'three';
     $('#result-copy').textContent = reason === 'НОКАУТ' ? (result === 'win' ? 'Красиво. Этот октагон теперь твой.' : 'Тяжёлый бой. Реванш ждёт.') : (result === 'win' ? 'Ты забираешь раунд по очкам.' : 'Соперник оказался точнее по очкам.');
     $('#result-overlay').classList.remove('hidden');
   }
-  function spawnImpact(x, y) {
-    const group = new THREE.Group(); group.position.set(x, y, .05); scene.add(group);
+  function spawnImpact(x, y, z) {
+    const group = new THREE.Group(); group.position.set(x, y, z); scene.add(group);
     const material = new THREE.MeshBasicMaterial({ color: '#ffb04d' });
     for (let i = 0; i < 8; i++) {
       const bit = mesh(new THREE.SphereGeometry(.045 + Math.random() * .04, 6, 5), material, group, [0, 0, 0]);
@@ -336,17 +346,20 @@ import * as THREE from 'three';
   function update(dt) {
     elapsed += dt; timeLeft -= dt;
     const speed = 2.75;
-    const left = keys.ArrowLeft || keys.KeyA || touch.left;
-    const right = keys.ArrowRight || keys.KeyD || touch.right;
-    if (!player.block) {
-      if (left && !right) player.x -= speed * dt;
-      if (right && !left) player.x += speed * dt;
+    const moveX = Number(!!(keys.ArrowRight || keys.KeyD || touch.right)) - Number(!!(keys.ArrowLeft || keys.KeyA || touch.left));
+    const moveZ = Number(!!(keys.ArrowDown || keys.KeyS || touch.down)) - Number(!!(keys.ArrowUp || keys.KeyW || touch.up));
+    const moveLength = Math.hypot(moveX, moveZ);
+    if (!player.block && moveLength > 0) {
+      // Normalize the direction so diagonal movement is not faster than straight movement.
+      player.x += (moveX / moveLength) * speed * dt;
+      player.z += (moveZ / moveLength) * speed * dt;
+      keepInsideRing(player);
     }
-    player.x = THREE.MathUtils.clamp(player.x, -3.3, 3.3);
-    const distance = Math.abs(rival.x - player.x);
+    const dx = player.x - rival.x, dz = player.z - rival.z;
+    const distance = Math.hypot(dx, dz);
     rival.aiWait -= dt;
-    if (distance > 1.82) rival.x += Math.sign(player.x - rival.x) * 1.25 * dt;
-    else if (distance < 1.22) rival.x -= Math.sign(player.x - rival.x) * .58 * dt;
+    if (distance > 1.82) { rival.x += dx / distance * 1.25 * dt; rival.z += dz / distance * 1.25 * dt; keepInsideRing(rival); }
+    else if (distance < 1.22 && distance > .001) { rival.x -= dx / distance * .58 * dt; rival.z -= dz / distance * .58 * dt; keepInsideRing(rival); }
     if (rival.aiWait <= 0 && distance < 2.9) {
       if (mode === 'mma' && Math.random() < .24) kick(rival);
       else attack(rival, Math.random() < .5 ? 0 : 1);

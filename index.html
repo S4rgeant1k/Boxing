@@ -5657,6 +5657,26 @@
             #mp_about .credits > div:first-child, #ytRow, #tgRow, #dcRow,
             #boostyRow, #honorRow { display: none !important; }
         </style>
+
+        <style>
+            #wreck3dLayer { position: fixed; inset: 0; z-index: 999999; background: #8fc8ef; color: #f7f3eb; font-family: Arial, sans-serif; }
+            #wreck3dLayer[hidden] { display: none !important; }
+            #wreck3dCanvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; touch-action: none; outline: none; }
+            .w3dHud { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: space-between; padding: clamp(12px, 2vw, 26px); pointer-events: none; }
+            .w3dTop, .w3dTools, .w3dHelp { pointer-events: auto; }
+            .w3dTop { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+            .w3dBrand { display: flex; align-items: center; gap: 10px; text-shadow: 0 2px 8px #000; }
+            .w3dBrand strong { font-size: clamp(19px, 3vw, 32px); font-weight: 900; letter-spacing: .08em; }
+            .w3dBeta { padding: 5px 8px; color: #191919; background: #ffc21a; font-weight: 900; font-size: 11px; letter-spacing: .1em; transform: skewX(-8deg); }
+            .w3dStats { padding: 9px 13px; border: 1px solid #ffffff55; border-radius: 6px; background: #10151dcc; font-weight: 700; font-size: 13px; }
+            .w3dTools { display: flex; flex-wrap: wrap; gap: 8px; align-self: center; justify-content: center; padding: 10px; border: 1px solid #ffffff40; border-radius: 9px; background: #11151ddd; box-shadow: 0 8px 28px #0006; }
+            .w3dTools button { min-height: 42px; padding: 0 13px; border: 1px solid #ffffff26; border-radius: 5px; color: #f7f3eb; background: #252a30; font: 800 12px Arial, sans-serif; cursor: pointer; }
+            .w3dTools button:hover { border-color: #ffc21a; }
+            .w3dTools button.active { color: #181818; background: #ffc21a; border-color: #ffe06a; }
+            .w3dTools #w3dBack { color: #191919; background: #ffc21a; }
+            .w3dHelp { align-self: center; padding: 8px 12px; border-radius: 5px; background: #10151dcc; color: #e7e8ea; text-align: center; font-size: 12px; }
+            @media(max-width:650px) { .w3dTop { align-items:flex-start; flex-wrap:wrap; } .w3dTools { width:100%; } .w3dTools button { flex:1 1 42%; } .w3dHelp { font-size:10px; } }
+        </style>
     </head>
     <body>
         <canvas id="game" tabindex="0" aria-label="Игровое поле: город для разрушения"></canvas>
@@ -6175,6 +6195,13 @@
                     </div>
                     <h3>Звук</h3>
                     <div id="volRows"></div>
+                    <label class="chk" id="set3DRow">
+                        <input type="checkbox" id="set3D">
+                        <span>
+                            3D-режим — Бета
+                            <small>Отдельная объёмная версия: город, свободная камера и разрушаемые здания</small>
+                        </span>
+                    </label>
                     <label class="chk">
                         <input type="checkbox" id="setMute">
                         <span>
@@ -6711,6 +6738,26 @@
             }
             )();
         </script>
+
+        <div id="wreck3dLayer" hidden aria-label="Wreckbox 3D beta">
+            <canvas id="wreck3dCanvas" tabindex="0" aria-label="Объёмный город для разрушения"></canvas>
+            <div class="w3dHud">
+                <div class="w3dTop">
+                    <div class="w3dBrand"><strong>WRECKBOX</strong><span class="w3dBeta">3D · БЕТА</span></div>
+                    <div class="w3dStats" id="w3dStats">Снос: 0% · Обломки: 0</div>
+                </div>
+                <div class="w3dTools" role="toolbar" aria-label="Инструменты 3D режима">
+                    <button type="button" data-w3d-tool="select" class="active">ВЫБОР · 1</button>
+                    <button type="button" data-w3d-tool="hammer">УДАР · 2</button>
+                    <button type="button" data-w3d-tool="blast">ДИНАМИТ · 3</button>
+                    <button type="button" data-w3d-tool="meteor">МЕТЕОРИТ · 4</button>
+                    <button type="button" id="w3dReset">НОВЫЙ ГОРОД · R</button>
+                    <button type="button" id="w3dBack">НАЗАД В МЕНЮ · ESC</button>
+                </div>
+                <div class="w3dHelp">Перетаскивай мышью — вращение камеры · Колесо — приближение · Выбери инструмент и нажми на город</div>
+            </div>
+        </div>
+        <script defer src="wreckbox-3d.bundle.js?v=beta-3d-mode-1"></script>
     </body>
 </html>
 

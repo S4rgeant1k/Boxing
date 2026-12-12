@@ -1,0 +1,12 @@
+{
+  "name": "wreckbox-3d-beta",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": {
+    "build:3d": "esbuild wreckbox-3d.js --bundle --minify --format=iife --outfile=wreckbox-3d.bundle.js"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.0",
+    "three": "0.175.0"
+  }
+}

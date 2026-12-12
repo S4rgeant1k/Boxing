@@ -5,10 +5,10 @@
         <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://vilonx-01.github.io https://cdn.jsdelivr.net; worker-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
         <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
         <meta name="theme-color" content="#0c0e11">
-        <title>Wreckbox — песочница сноса</title>
+        <title>Wreckbox 3D — бета-версия</title>
         <meta name="description" content="Wreckbox — браузерная песочница разрушений. Играй прямо на сайте.">
         <meta property="og:type" content="website">
-        <meta property="og:title" content="Wreckbox — песочница сноса">
+        <meta property="og:title" content="Wreckbox 3D — бета-версия">
         <meta property="og:description" content="Браузерная песочница разрушений.">
         <meta property="og:url" content="https://s4rgeant1k.github.io/Boxing/">
         <meta name="twitter:card" content="summary">
@@ -2941,6 +2941,7 @@
                 display: flex;
                 flex-direction: column;
                 gap: 2px;
+                perspective: 700px;
             }
 
             .logo b {
@@ -2948,12 +2949,42 @@
                 letter-spacing: .02em;
                 text-transform: uppercase;
                 color: var(--ink);
-                text-shadow: 0 6px 30px rgba(0, 0, 0, .6);
+                transform: rotateX(4deg) skewX(-2deg);
+                transform-origin: left bottom;
+                text-shadow: 1px 1px 0 #98701a, 2px 2px 0 #805d13, 3px 3px 0 #684a0e, 4px 4px 0 #4e380a, 0 9px 22px rgba(0, 0, 0, .7);
             }
 
             .logo b em {
                 font-style: normal;
                 color: var(--accent);
+            }
+
+            .betaStamp {
+                align-self: flex-end;
+                display: inline-flex;
+                align-items: center;
+                gap: 7px;
+                margin: 1px 4px 3px 0;
+                transform: skewX(-8deg);
+            }
+
+            .betaStamp3d {
+                padding: 4px 8px;
+                color: #111318;
+                background: var(--accent);
+                border: 1px solid #ffe37a;
+                font: 900 13px/1 var(--font-display);
+                letter-spacing: .08em;
+                box-shadow: 0 2px 0 #966c0d, 0 5px 10px rgba(0, 0, 0, .5);
+            }
+
+            .betaStampText {
+                padding: 5px 8px 4px;
+                color: #ffd65a;
+                background: rgba(12, 14, 17, .88);
+                border: 1px solid rgba(255, 194, 26, .72);
+                font: 800 8px/1 var(--font-ui);
+                letter-spacing: .16em;
             }
 
             .rig {
@@ -6100,6 +6131,10 @@
                     <b>
                         Wreck<em>box</em>
                     </b>
+                    <span class="betaStamp" aria-label="Бета-версия игры Wreckbox">
+                        <span class="betaStamp3d">3D</span>
+                        <span class="betaStampText">БЕТА-ВЕРСИЯ</span>
+                    </span>
                 </div>
                 <div class="rig">
                     <i>песочница сноса</i>
